@@ -43,3 +43,11 @@
 - تحليل الفروقات بين Hadoop وSpark في كل سيناريو  
 
 ## 📁 هيكل المشروع
+
+├── data/ # بيانات IBM الأصلية والمولدة
+├── gan_model/ # كود توليد البيانات باستخدام GAN
+├── hadoop_tests/ # سكربتات اختبارات Hadoop
+├── spark_tests/ # سكربتات اختبارات Spark
+├── analysis/ # تحليل النتائج باستخدام Python
+├── powerbi_reports/ # ملفات Power BI
+└── README.md # هذا الملف
