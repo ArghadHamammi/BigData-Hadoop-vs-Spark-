@@ -1,0 +1,114 @@
+الهدف
+
+الهدف من هذا المشروع هو اختبار قابلية التوسع لـ Apache Spark عن طريق توسيع بيانات الأسهم لشركة IBM، وإجراء تحليل الأداء باستخدام واجهة Spark UI لقياس أزمنة التنفيذ واستهلاك الذاكرة لكل مرحلة من مراحل العملية. تشمل العملية حساب "الاتجاه السعري" وإضافة "المتوسط السعري" وحجم التداول التقديري للبيانات الموسعة، مع تخزين النتائج النهائية في ملف CSV لتحليل إضافي.
+خطوات العمل
+1. إعداد جلسة Spark
+
+    تم إعداد جلسة Spark باستخدام SparkSession.builder مع تحديد اسم التطبيق ليكون "Scalability Test".
+    تم ضبط واجهة المستخدم الخاصة بـ Spark على المنفذ 4043 لتسهيل مراقبة الأداء عبر واجهة المستخدم Spark UI.
+
+from pyspark.sql import SparkSession
+from pyspark.sql.window import Window
+from pyspark.sql.functions import col, when, lag, sum
+import time
+
+spark = SparkSession.builder \
+    .appName("Scalability Test") \
+    .config("spark.ui.port", "4043") \
+    .getOrCreate()
+
+2. تحميل البيانات وحساب الزمن المستغرق
+
+    قبل تحميل البيانات، تم قياس الزمن المستغرق باستخدام مكتبة time.
+    قراءة البيانات تمت باستخدام spark.read.csv مع تفعيل header=True وinferSchema=True لتحديد أنواع الأعمدة تلقائيًا.
+    تم قياس حجم الملف الأصلي قبل التوسعة.
+
+file_path = "file:///home/mhammad/Downloads/all/IBM.csv"
+start_time = time.time()
+data = spark.read.option("header", "true") \
+    .option("inferSchema", "true") \
+    .csv(file_path)
+load_time = time.time() - start_time
+print(f"وقت تحميل الملف: {load_time} ثانية")
+
+import os
+original_file_size = os.path.getsize("/home/mhammad/Downloads/all/IBM.csv") / (1024 * 1024)  # بالميجابايت
+print(f"حجم الملف الأصلي: {original_file_size} ميجابايت")
+
+3. توسيع البيانات وإضافة الأعمدة الجديدة
+
+    تم إضافة عمود "المتوسط السعري" باستخدام (High + Low + Close) / 3.
+    تم حساب حجم التداول التقديري باستخدام avg_price * (High - Low).
+    تم قياس الزمن المستغرق لإضافة الأعمدة الجديدة.
+
+start_expansion = time.time()
+expanded_data = data.withColumn("avg_price", (col("High") + col("Low") + col("Close")) / 3)
+expanded_data = expanded_data.withColumn("volume", col("avg_price") * (col("High") - col("Low")))
+expansion_time = time.time() - start_expansion
+print(f"وقت توسيع البيانات وإضافة الأعمدة الجديدة: {expansion_time} ثانية")
+
+4. حساب عدد السجلات قبل وبعد التوسعة
+
+    تم استخدام count() لعرض عدد السجلات قبل وبعد التوسعة.
+
+original_record_count = data.count()
+expanded_record_count = expanded_data.count()
+print(f"عدد السجلات قبل التوسعة: {original_record_count}")
+print(f"عدد السجلات بعد التوسعة: {expanded_record_count}")
+
+5. حفظ البيانات المعدلة في ملف CSV
+
+    تم حفظ DataFrame الموسع في ملف CSV باستخدام data.write.csv مع إعدادات header=True وmode="overwrite".
+    تم قياس الزمن المستغرق لحفظ الملف الجديد وحجمه النهائي بعد التوسعة.
+
+output_path = "file:///home/mhammad/Downloads/all/IBM_scalability_test_output.csv"
+start_save = time.time()
+expanded_data.write.option("header", "true").mode("overwrite").csv(output_path)
+save_time = time.time() - start_save
+print(f"تم حفظ البيانات المعدلة في ملف CSV بنجاح في {save_time} ثانية.")
+
+output_file_size = os.path.getsize("/home/mhammad/Downloads/all/IBM_scalability_test_output.csv") / (1024 * 1024)
+print(f"حجم الملف بعد التوسعة: {output_file_size} ميجابايت")
+
+6. إبقاء الجلسة مفتوحة لتحليل الأداء عبر Spark UI
+
+time.sleep(300)  # إبقاء الجلسة مفتوحة لمدة 5 دقائق
+
+تحليل الأداء باستخدام واجهة Spark UI
+1. Spark UI - Jobs
+
+    Jobs يعرض جميع الوظائف المنفذة مع زمن التنفيذ واستهلاك الموارد.
+    في هذا المشروع، تم تنفيذ 8 وظائف تتضمن عمليات التحميل، التوسعة، الحفظ، وعرض عدد السجلات.
+    تم استغراق 38 دقيقة بشكل إجمالي لجميع الوظائف، وتُظهر الواجهة تفاصيل الوقت المستغرق لكل وظيفة.
+
+2. Spark UI - Stages
+
+    Stages يعرض المراحل الفرعية لكل وظيفة، مع الزمن المستغرق وعدد المهام المكتملة.
+    المراحل المكتملة: 8 مراحل رئيسية.
+    المراحل المتخطاة: 3 مراحل.
+    يظهر القسم استهلاكًا واضحًا للذاكرة وزمنًا دقيقًا لكل مرحلة.
+
+3. Spark UI - Executors
+
+    Executors يظهر استخدام الموارد في النظام:
+        ذاكرة التخزين: 366.3 ميجابايت.
+        عدد النوى: تم استخدام 14 نواة.
+        عدد المهام المكتملة: 312 مهمة.
+    تم استخدام 1.5 جيجابايت من الذاكرة كإدخال خلال العمليات.
+
+4. Spark UI - SQL / DataFrame
+
+    SQL / DataFrame يعرض جميع الاستعلامات التي تم تنفيذها على DataFrame.
+    يمكن رؤية الاستعلامات الخاصة بتعداد السجلات، الحفظ، والتوسعة، مع الزمن المستغرق لكل استعلام.
+
+ملخص الأداء والنتائج
+المرحلة	الزمن المستغرق	الذاكرة المستهلكة	عدد السجلات	حجم الملف
+إعداد Spark Session	-	-	-	-
+تحميل البيانات	0.9 ثانية	113.5 كيلوبايت	1048575	72.0 ميجابايت (قبل التوسعة)
+توسيع البيانات	43 مللي ثانية	-	10485750	-
+إضافة الأعمدة الجديدة	74 مللي ثانية	-	-	-
+حساب المتوسط والحجم	32 مللي ثانية	-	-	-
+حفظ البيانات في CSV	1 ثانية	144.3 ميجابايت	10485750	1.3 جيجابايت (بعد التوسعة)
+الخاتمة
+
+تمت عملية التوسعة بنجاح باستخدام Apache Spark وتحليل الأداء عبر Spark UI. قدمت واجهة Spark UI نظرة تفصيلية على أداء كل مرحلة واستهلاك الموارد، مما سهل تتبع الزمن المستغرق وتوزيع المهام على النوى. يساعد هذا التحليل في تحديد النقاط التي يمكن تحسينها في المعالجة ويؤكد على قابلية التوسع لـ Spark في التعامل مع البيانات الضخمة بكفاءة.

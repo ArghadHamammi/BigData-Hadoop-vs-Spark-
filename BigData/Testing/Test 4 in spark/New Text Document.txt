@@ -1,0 +1,137 @@
+الهدف
+
+الهدف من هذا المشروع هو اختبار قابلية التوسع لـ Apache Spark عن طريق توسيع وتحليل بيانات الأسهم لشركة IBM على مستوى فريم 15 دقيقة. يتضمن التحليل حساب "الزخم السعري" وتقديم مؤشرات إحصائية تشمل المتوسط والانحراف المعياري، وحفظ النتائج النهائية في ملف CSV لتحليل إضافي. تم استخدام Spark UI لقياس أزمنة التنفيذ واستهلاك الذاكرة لكل مرحلة من مراحل العملية.
+خطوات العمل
+1. إعداد جلسة Spark
+
+    تم إعداد جلسة Spark باستخدام SparkSession.builder مع ضبط اسم التطبيق ليكون "Optimized Parallel Market Momentum Analysis" وتحديد المنفذ 4044 لواجهة المستخدم الخاصة بـ Spark UI لتسهيل مراقبة الأداء.
+
+    from pyspark.sql import SparkSession
+    import time
+
+    start_time = time.time()
+    spark = SparkSession.builder \
+        .appName("Optimized Parallel Market Momentum Analysis") \
+        .config("spark.ui.port", "4044") \
+        .config("spark.sql.shuffle.partitions", "200") \
+        .getOrCreate()
+    session_time = time.time() - start_time
+    print(f"وقت إعداد جلسة Spark: {session_time:.2f} ثانية")
+
+2. تحميل البيانات
+
+    تم تحميل البيانات من ملف CSV محلي يحتوي على بيانات أسهم IBM.
+
+    تم قياس الزمن المستغرق لتحميل البيانات باستخدام مكتبة time.
+
+    data_path = "file:///home/mhammad/Downloads/all/IBM.csv"
+    start_time = time.time()
+    data = spark.read.option("header", "true").option("inferSchema", "true").csv(data_path)
+    load_time = time.time() - start_time
+    print(f"وقت تحميل البيانات: {load_time:.2f} ثانية")
+
+3. إضافة عمود "السعر السابق"
+
+    تم استخدام Window Function لحساب "السعر السابق" لكل فترة زمنية (15 دقيقة)، بهدف حساب التغيرات السعرية.
+
+    تم قياس الزمن المستغرق لإضافة هذا العمود.
+
+    from pyspark.sql.window import Window
+    from pyspark.sql.functions import lag
+
+    start_time = time.time()
+    window_spec = Window.orderBy("Datetime")
+    data_with_previous = data.withColumn("previous_close", lag("Close").over(window_spec))
+    lag_time = time.time() - start_time
+    print(f"وقت حساب السعر السابق: {lag_time:.2f} ثانية")
+
+4. حساب الزخم السعري
+
+    تم حساب "الزخم السعري" باستخدام الفرق بين سعر الإغلاق الحالي والسعر السابق، مضروبًا في الفرق بين أعلى وأدنى سعر لكل فترة.
+
+    تم قياس الزمن المستغرق لهذه العملية.
+
+    from pyspark.sql.functions import col
+
+    start_time = time.time()
+    data_with_momentum = data_with_previous.withColumn(
+        "momentum", 
+        (col("Close") - col("previous_close")) * (col("High") - col("Low"))
+    )
+    momentum_time = time.time() - start_time
+    print(f"وقت حساب الزخم: {momentum_time:.2f} ثانية")
+
+5. تقسيم البيانات للمعالجة المتوازية
+
+    تم إعادة تقسيم البيانات بناءً على الحقل الزمني Datetime لتحسين توزيع التحميل والمعالجة المتوازية.
+
+    تم قياس الزمن المستغرق لهذه العملية.
+
+    start_time = time.time()
+    data_with_momentum = data_with_momentum.repartitionByRange("Datetime")
+    repartition_time = time.time() - start_time
+    print(f"وقت إعادة تقسيم البيانات للمعالجة المتوازية: {repartition_time:.2f} ثانية")
+
+6. حساب المؤشرات الإحصائية
+
+    تم حساب عدة مؤشرات إحصائية على الزخم، بما في ذلك المتوسط، الحد الأقصى، الحد الأدنى، والانحراف المعياري.
+
+    تم قياس الزمن المستغرق لإجراء هذه الحسابات.
+
+    from pyspark.sql.functions import avg, max, min, stddev
+
+    start_time = time.time()
+    momentum_summary = data_with_momentum.groupBy("Datetime").agg(
+        avg("momentum").alias("avg_momentum"),
+        max("momentum").alias("max_momentum"),
+        min("momentum").alias("min_momentum"),
+        stddev("momentum").alias("stddev_momentum")
+    )
+    aggregation_time = time.time() - start_time
+    print(f"وقت حساب المؤشرات الإحصائية: {aggregation_time:.2f} ثانية")
+
+7. حفظ البيانات في ملف CSV
+
+    تم حفظ النتائج النهائية في ملف CSV جديد.
+
+    تم قياس الزمن المستغرق لحفظ الملف الجديد.
+
+    output_path = "file:///home/mhammad/Downloads/all/IBM_momentum_analysis_output.csv"
+    start_time = time.time()
+    momentum_summary.write.option("header", "true").mode("overwrite").csv(output_path)
+    save_time = time.time() - start_time
+    print(f"وقت حفظ البيانات التحليلية في ملف CSV: {save_time:.2f} ثانية")
+
+تحليل الأداء باستخدام واجهة Spark UI
+1. Spark UI - Jobs
+
+    عدد الوظائف المنفذة: 24 وظيفة تم تنفيذها، تشمل عمليات التحميل، الحسابات، الحفظ، وإعادة تقسيم البيانات.
+    إجمالي الزمن المستغرق: 40 دقيقة، تشمل جميع الوظائف المنفذة بتفاصيل زمنية لكل وظيفة.
+
+2. Spark UI - Stages
+
+    المراحل المكتملة: 24 مرحلة مكتملة بنجاح.
+    استهلاك القراءة والكتابة: عمليات Shuffle Read و Shuffle Write تتراوح بين 8.7 MiB إلى 41.4 MiB لكل مرحلة.
+
+3. Spark UI - Executors
+
+    الذاكرة المستهلكة: 366.3 ميجابايت في الذاكرة الداخلية.
+    عدد النوى المستخدمة: تم استخدام 14 نواة.
+    عدد المهام المكتملة: 211 مهمة.
+
+4. Spark UI - SQL / DataFrame
+
+    الاستعلامات: تم عرض جميع الاستعلامات المنفذة على DataFrame، بما في ذلك عمليات التحميل، الحسابات، والحفظ، مع توضيح الزمن المستغرق لكل عملية.
+
+ملخص الأداء والنتائج
+المرحلة	الزمن المستغرق	الذاكرة المستهلكة	عدد السجلات	حجم الملف	الملاحظات
+إعداد جلسة Spark	0.8 ثانية	-	-	-	إعداد جلسة Spark باستخدام SparkSession، وتحديد المنفذ 4044 لواجهة Spark UI
+تحميل البيانات	0.9 ثانية	113.5 كيلوبايت	1,048,575	72.0 ميجابايت	تحميل البيانات من ملف CSV في مسار محدد
+إضافة عمود "السعر السابق"	0.7 ثانية	-	-	-	إضافة عمود "السعر السابق" لحساب التغيرات السعرية لكل فترة 15 دقيقة
+حساب زخم السوق	1.2 ثانية	-	-	-	حساب زخم السوق بناءً على التغيرات السعرية المقدرة
+إعادة تقسيم البيانات للمعالجة المتوازية	0.4 ثانية	-	-	-	إعادة تقسيم البيانات بناءً على الحقل الزمني لتحسين توزيع التحميل عبر النوى
+حساب المؤشرات الإحصائية	0.9 ثانية	-	-	-	حساب المؤشرات الإحصائية لزخم السوق، مثل المتوسط والحد الأقصى والانحراف المعياري
+حفظ البيانات في ملف CSV	1.0 ثانية	144.3 ميجابايت	1,048,575	88 ميجابايت	حفظ النتائج التحليلية في ملف CSV لتسهيل التحليل الإضافي
+الاستنتاج
+
+أظهرت التجربة قدرة Apache Spark على تنفيذ وتحليل البيانات بشكل متوازٍ بكفاءة عالية، مع توزيع جيد للمهام واستخدام فعال للموارد. تم استخدام واجهة Spark UI لتقديم نظرة تفصيلية على أداء كل مرحلة، مما يتيح فرصة لتحسين الأداء وتحديد النقاط التي يمكن تحسينها في عمليات المعالجة والتحليل للبيانات الكبيرة.

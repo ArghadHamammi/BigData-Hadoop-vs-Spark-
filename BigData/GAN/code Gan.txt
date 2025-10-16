@@ -1,0 +1,123 @@
+# تثبيت مكتبة PyTorch
+!pip install torch
+
+import torch
+import torch.nn as nn
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import time
+import os
+
+# تحميل البيانات اليومية الأصلية وتطبيعها
+data = pd.read_csv('AAPL.csv')
+data['Date'] = pd.to_datetime(data['Date'])
+data = data[['Open', 'High', 'Low', 'Close', 'Adj Close']]
+data_normalized = (data - data.mean()) / data.std()
+data_tensor = torch.tensor(data_normalized.values, dtype=torch.float32)
+
+# تحديد الجهاز للتسريع
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+data_tensor = data_tensor.to(device)
+
+# إعداد دفعات البيانات
+batch_size = 256  # حجم دفعات أكبر لتسريع التدريب
+data_loader = torch.utils.data.DataLoader(data_tensor, batch_size=batch_size, shuffle=True)
+
+# تعريف المولد (Generator) بتقنية Residual وLayer Normalization
+class ResidualBlock(nn.Module):
+    def __init__(self, dim):
+        super(ResidualBlock, self).__init__()
+        self.block = nn.Sequential(
+            nn.Linear(dim, dim),
+            nn.LayerNorm(dim),
+            nn.LeakyReLU(0.2)
+        )
+
+    def forward(self, x):
+        return x + self.block(x)
+
+class Generator(nn.Module):
+    def __init__(self, input_dim, output_dim):
+        super(Generator, self).__init__()
+        self.model = nn.Sequential(
+            nn.Linear(input_dim, 128),
+            nn.LeakyReLU(0.2),
+            ResidualBlock(128),
+            nn.Linear(128, 256),
+            nn.LayerNorm(256),
+            nn.LeakyReLU(0.2),
+            ResidualBlock(256),
+            nn.Linear(256, output_dim),
+            nn.Sigmoid()
+        )
+    
+    def forward(self, x):
+        return self.model(x)
+
+# تعريف المميز (Discriminator) باستخدام Dropout وResidual Layers
+class Discriminator(nn.Module):
+    def __init__(self, input_dim):
+        super(Discriminator, self).__init__()
+        self.model = nn.Sequential(
+            nn.Linear(input_dim, 256),
+            nn.LeakyReLU(0.2),
+            nn.Dropout(0.3),
+            ResidualBlock(256),
+            nn.Linear(256, 128),
+            nn.LeakyReLU(0.2),
+            nn.Dropout(0.3),
+            ResidualBlock(128),
+            nn.Linear(128, 1),
+            nn.Sigmoid()
+        )
+    
+    def forward(self, x):
+        return self.model(x)
+
+# تهيئة شبكتي المولد والمميز
+input_dim = 100
+output_dim = data_tensor.shape[1]
+generator = Generator(input_dim, output_dim).to(device)
+discriminator = Discriminator(output_dim).to(device)
+
+# تهيئة المهيئات وجدولة معدل التعلم
+lr = 0.0001  # تعلم أبطأ لتحقيق استقرار أفضل
+optimizer_G = torch.optim.AdamW(generator.parameters(), lr=lr, betas=(0.5, 0.999))
+optimizer_D = torch.optim.AdamW(discriminator.parameters(), lr=lr, betas=(0.5, 0.999))
+adversarial_loss = nn.BCELoss()
+
+# Gradients Accumulation
+accumulation_steps = 4  # دمج التدرجات على عدة دفعات صغيرة لتسريع التدريب وتحسين الذاكرة
+
+# عدد الأيام المراد توليد البيانات لها
+num_days = 10987
+periods_per_day = 96  # 15 دقيقة لكل فترة
+total_periods = num_days * periods_per_day  # الإجمالي = عدد الأيام × عدد الفترات في اليوم
+
+# توليد بيانات جديدة
+generated_data = []
+start_time = time.time()
+
+for _ in range(total_periods):
+    noise = torch.randn(1, input_dim, device=device)
+    generated_sample = generator(noise).detach().cpu().numpy().flatten()
+    generated_data.append(generated_sample)
+
+# إلغاء التطبيع للبيانات المُولدة
+generated_data = (np.array(generated_data) * data.std().values) + data.mean().values
+generated_df = pd.DataFrame(generated_data, columns=['Open', 'High', 'Low', 'Close', 'Adj Close'])
+
+# إضافة التاريخ إلى البيانات
+start_date = "2024-11-01"  # يمكنك تعديل هذا إلى التاريخ الذي تريده
+generated_df['Datetime'] = pd.date_range(start=start_date, periods=total_periods, freq='15min')
+generated_df = generated_df[['Datetime', 'Open', 'High', 'Low', 'Close', 'Adj Close']]
+
+# تحديد مسار الحفظ
+output_directory = 'C:/Users/asus/Documents/'
+if not os.path.exists(output_directory):
+    os.makedirs(output_directory)
+
+# حفظ البيانات المُولدة إلى ملف CSV
+generated_df.to_csv(os.path.join(output_directory, 'generated_AAPL_15min_intervals.csv'), index=False)
+print("Generated data for 10,987 days saved to CSV.")

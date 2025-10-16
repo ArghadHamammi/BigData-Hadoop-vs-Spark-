@@ -1,0 +1,62 @@
+from pyspark.sql import SparkSession
+from pyspark.sql.functions import col, lit
+import time
+import psutil  # مكتبة لقياس استهلاك الذاكرة
+
+# إنشاء جلسة Spark وتحديد منفذ Spark UI
+spark = SparkSession.builder \
+    .appName("Volume Estimation") \
+    .master("local[*]") \
+    .config("spark.ui.port", "4040") \
+    .getOrCreate()
+
+# ضبط مستوى تسجيل الأخطاء لتجنب التحذيرات
+spark.sparkContext.setLogLevel("ERROR")
+
+# عرض المنفذ المستخدم من قبل Spark UI
+port = spark.conf.get("spark.ui.port", "4040")  # الافتراضي هو 4040 إذا لم يتم تغييره
+print(f"Spark UI is running on port: {port}")
+
+# حساب استهلاك الذاكرة قبل التحميل
+initial_memory = psutil.Process().memory_info().rss / (1024 * 1024)  # تحويل من بايت إلى ميجابايت
+
+# تحميل الملف وقياس الزمن المستغرق
+start_time = time.time()
+file_path = "file:///home/mhammad/Downloads/all/IBM.csv"  # استبدل المسار بمسار الملف على جهازك
+data = spark.read.csv(file_path, header=True, inferSchema=True)
+load_time = time.time() - start_time
+
+# حساب استهلاك الذاكرة بعد التحميل
+final_memory = psutil.Process().memory_info().rss / (1024 * 1024)  # تحويل من بايت إلى ميجابايت
+memory_usage = final_memory - initial_memory
+
+# طباعة الزمن المستغرق للتحميل وحجم الذاكرة المستهلكة
+print(f"وقت تحميل الملف: {load_time} ثانية")
+print(f"الذاكرة المستهلكة أثناء التحميل: {memory_usage} ميجابايت")
+
+# عرض أول 10 أسطر بعد التحميل
+print("أول 10 أسطر من البيانات:")
+data.show(10)
+
+# إضافة عمود avg_price كمتوسط (High + Low + Close) / 3
+data = data.withColumn("avg_price", (col("High") + col("Low") + col("Close")) / 3)
+
+# عرض أول 10 أسطر بعد إضافة عمود avg_price
+print("أول 10 أسطر بعد إضافة avg_price:")
+data.show(10)
+
+# حساب حجم التداول volume باستخدام avg_price والتقلب (High - Low) كتقدير
+data = data.withColumn("volume", col("avg_price") * (col("High") - col("Low")))
+
+# عرض أول 10 أسطر بعد حساب volume
+print("أول 10 أسطر بعد حساب volume:")
+data.show(10)
+
+# حفظ النتيجة النهائية إلى ملف CSV
+output_path = "file:///home/mhammad/Downloads/all/IBM_with_volume_estimate.csv"  # ضع المسار المطلوب للحفظ
+data.write.csv(output_path, header=True, mode="overwrite")
+
+print("تم حفظ الملف النهائي في CSV.")
+
+# إنهاء جلسة Spark
+#spark.stop()
